@@ -104,13 +104,17 @@ jobs:
           fi
 
           # 4. gradle.properties -> suppress compileSdk warning sampai 37
+          #    + hapus opsi deprecated yang sudah dihapus di AGP 9.0+
           if [ -f "$GRADLE_PROPERTIES" ]; then
             if grep -q 'suppressUnsupportedCompileSdk' "$GRADLE_PROPERTIES"; then
               sed -i 's/android.suppressUnsupportedCompileSdk=.*/android.suppressUnsupportedCompileSdk=37/' "$GRADLE_PROPERTIES"
             else
               echo "android.suppressUnsupportedCompileSdk=37" >> "$GRADLE_PROPERTIES"
             fi
-            echo "[PATCH] suppressUnsupportedCompileSdk -> 37"
+            # Hapus baris yang deprecated/removed di AGP 9.0+
+            sed -i '/android.defaults.buildfeatures.buildconfig/d' "$GRADLE_PROPERTIES"
+            sed -i '/android.enableJetifier/d' "$GRADLE_PROPERTIES"
+            echo "[PATCH] suppressUnsupportedCompileSdk -> 37, hapus deprecated flags"
           fi
 
           # 5. app/build.gradle.kts -> compileSdk & targetSdk ke 35
