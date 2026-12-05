@@ -1,3 +1,4 @@
+
 name: Build Flutter APK (Fallback Worker)
 
 on:
@@ -16,6 +17,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -40,6 +42,7 @@ jobs:
           printf '%s' "$PAYLOAD" > payload.json
 
           ASSET_URL=$(jq -r '.zipAssetUrl // .url // empty' payload.json)
+
           if [ -z "$ASSET_URL" ]; then
             echo "::error::Tidak ada zipAssetUrl atau url di payload."
             exit 1
@@ -50,7 +53,9 @@ jobs:
           mkdir -p project
 
           if [[ "$ASSET_URL" == *"api.github.com"* ]]; then
-            curl -fL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/octet-stream" -o project.zip "$ASSET_URL"
+            curl -fL -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/octet-stream" \
+              -o project.zip "$ASSET_URL"
           else
             curl -fL -o project.zip "$ASSET_URL"
           fi
@@ -58,6 +63,7 @@ jobs:
           unzip -q project.zip -d project
 
           PUBSPEC=$(find project -maxdepth 5 -type f -name pubspec.yaml | head -n 1)
+
           if [ -z "$PUBSPEC" ]; then
             echo "::error::pubspec.yaml tidak ditemukan di dalam ZIP."
             find project -maxdepth 3
@@ -66,32 +72,56 @@ jobs:
 
           PROJECT_ROOT=$(dirname "$PUBSPEC")
           echo "PROJECT_ROOT=$PROJECT_ROOT" >> "$GITHUB_ENV"
+
           echo "Detected Flutter project root: $PROJECT_ROOT"
 
       - name: Patch Gradle Wrapper
         run: |
           set -e
-          GRADLE_PROPS=$(find "$PROJECT_ROOT/android/gradle/wrapper" -name "gradle-wrapper.properties" 2>/dev/null | head -n 1)
-          if [ -n "$GRADLE_PROPS" ]; then
-            sed -i 's|gradle-[0-9.]*-bin.zip|gradle-8.14-bin.zip|g' "$GRADLE_PROPS"
-            echo "✓ Gradle wrapper patched ke 8.14"
-            grep distributionUrl "$GRADLE_PROPS"
+
+          GRADLE_PROPS="$PROJECT_ROOT/android/gradle/wrapper/gradle-wrapper.properties"
+
+          if [ ! -f "$GRADLE_PROPS" ]; then
+            echo "::error::gradle-wrapper.properties tidak ditemukan."
+            exit 1
           fi
+
+          sed -i 's|^distributionUrl=.*|distributionUrl=https\\://services.gradle.org/distributions/gradle-9.3.1-bin.zip|' "$GRADLE_PROPS"
+
+          echo "Gradle Wrapper:"
+          grep '^distributionUrl=' "$GRADLE_PROPS"
 
       - name: Pin font_awesome_flutter
         run: |
           set -e
+
           PUBSPEC="$PROJECT_ROOT/pubspec.yaml"
+
           python3 -c "import re,sys; p=sys.argv[1]; c=open(p).read(); c=re.sub(r'\ndependency_overrides:.*?(?=\n\S|\Z)', '', c, flags=re.DOTALL); open(p,'w').write(c)" "$PUBSPEC"
+
           printf '%s\n' '' 'dependency_overrides:' '  font_awesome_flutter: ^11.0.0' >> "$PUBSPEC"
+
           rm -f "$PROJECT_ROOT/pubspec.lock"
-          echo "✓ font_awesome_flutter dipin ke ^11.0.0"
-          tail -5 "$PUBSPEC"
+
+          echo "font_awesome_flutter pinned."
+
+      - name: Verify Build Environment
+        run: |
+          set -e
+          echo "Java version:"
+          java -version
+
+          echo "Flutter version:"
+          flutter --version
+
+          echo "Gradle wrapper configuration:"
+          grep distributionUrl "$PROJECT_ROOT/android/gradle/wrapper/gradle-wrapper.properties"
 
       - name: Build APK
         run: |
           set -e
           cd "$PROJECT_ROOT"
+
           flutter pub get
 
           if grep -q "build_runner" pubspec.yaml; then
@@ -103,12 +133,15 @@ jobs:
       - name: Locate APK
         run: |
           set -e
+
           APK_PATH=$(find "$PROJECT_ROOT" -type f -name "app-release.apk" | head -n 1)
+
           if [ -z "$APK_PATH" ]; then
             echo "::error::app-release.apk tidak ditemukan setelah build."
             find "$PROJECT_ROOT/build" -maxdepth 5 2>/dev/null || true
             exit 1
           fi
+
           echo "APK_PATH=$APK_PATH" >> "$GITHUB_ENV"
           echo "Found APK at: $APK_PATH"
 
@@ -117,3 +150,4 @@ jobs:
         with:
           name: apk-${{ github.event.inputs.jobId }}
           path: ${{ env.APK_PATH }}
+          
