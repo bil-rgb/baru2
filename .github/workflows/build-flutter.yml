@@ -48,12 +48,12 @@ jobs:
             exit 1
           fi
 
-          echo "Downloading project source..."
           rm -rf project project.zip
           mkdir -p project
 
           if [[ "$ASSET_URL" == *"api.github.com"* ]]; then
-            curl -fL -H "Authorization: Bearer ${GH_TOKEN}" \
+            curl -fL \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
               -H "Accept: application/octet-stream" \
               -o project.zip "$ASSET_URL"
           else
@@ -65,15 +65,14 @@ jobs:
           PUBSPEC=$(find project -maxdepth 5 -type f -name pubspec.yaml | head -n 1)
 
           if [ -z "$PUBSPEC" ]; then
-            echo "::error::pubspec.yaml tidak ditemukan di dalam ZIP."
-            find project -maxdepth 3
+            echo "::error::pubspec.yaml tidak ditemukan."
             exit 1
           fi
 
           PROJECT_ROOT=$(dirname "$PUBSPEC")
           echo "PROJECT_ROOT=$PROJECT_ROOT" >> "$GITHUB_ENV"
 
-          echo "Detected Flutter project root: $PROJECT_ROOT"
+          echo "Project: $PROJECT_ROOT"
 
       - name: Patch Gradle Wrapper
         run: |
@@ -82,44 +81,63 @@ jobs:
           GRADLE_PROPS="$PROJECT_ROOT/android/gradle/wrapper/gradle-wrapper.properties"
 
           if [ ! -f "$GRADLE_PROPS" ]; then
-            echo "::error::gradle-wrapper.properties tidak ditemukan."
+            echo "::error::Gradle wrapper tidak ditemukan."
             exit 1
           fi
 
           sed -i 's|^distributionUrl=.*|distributionUrl=https\\://services.gradle.org/distributions/gradle-9.3.1-bin.zip|' "$GRADLE_PROPS"
 
-          echo "Gradle Wrapper:"
-          grep '^distributionUrl=' "$GRADLE_PROPS"
+          echo "Gradle configuration:"
+          grep distributionUrl "$GRADLE_PROPS"
 
-      - name: Pin font_awesome_flutter
+      - name: Install Android NDK
         run: |
           set -e
 
-          PUBSPEC="$PROJECT_ROOT/pubspec.yaml"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            --licenses || true
 
-          python3 -c "import re,sys; p=sys.argv[1]; c=open(p).read(); c=re.sub(r'\ndependency_overrides:.*?(?=\n\S|\Z)', '', c, flags=re.DOTALL); open(p,'w').write(c)" "$PUBSPEC"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            --install "ndk;28.2.13676358"
 
-          printf '%s\n' '' 'dependency_overrides:' '  font_awesome_flutter: ^11.0.0' >> "$PUBSPEC"
+          echo "NDK 28.2.13676358 installed."
 
-          rm -f "$PROJECT_ROOT/pubspec.lock"
+      - name: Configure Android NDK
+        run: |
+          set -e
 
-          echo "font_awesome_flutter pinned."
+          APP_GRADLE="$PROJECT_ROOT/android/app/build.gradle.kts"
+
+          if [ ! -f "$APP_GRADLE" ]; then
+            echo "::error::app/build.gradle.kts tidak ditemukan."
+            exit 1
+          fi
+
+          if grep -q 'ndkVersion' "$APP_GRADLE"; then
+            sed -i 's/ndkVersion = .*/ndkVersion = "28.2.13676358"/' "$APP_GRADLE"
+          else
+            sed -i '/android {/a\    ndkVersion = "28.2.13676358"' "$APP_GRADLE"
+          fi
+
+          grep ndkVersion "$APP_GRADLE"
 
       - name: Verify Build Environment
         run: |
           set -e
-          echo "Java version:"
-          java -version
 
-          echo "Flutter version:"
+          java -version
           flutter --version
 
-          echo "Gradle wrapper configuration:"
+          echo "Gradle:"
           grep distributionUrl "$PROJECT_ROOT/android/gradle/wrapper/gradle-wrapper.properties"
+
+          echo "NDK:"
+          grep ndkVersion "$PROJECT_ROOT/android/app/build.gradle.kts"
 
       - name: Build APK
         run: |
           set -e
+
           cd "$PROJECT_ROOT"
 
           flutter pub get
@@ -137,13 +155,13 @@ jobs:
           APK_PATH=$(find "$PROJECT_ROOT" -type f -name "app-release.apk" | head -n 1)
 
           if [ -z "$APK_PATH" ]; then
-            echo "::error::app-release.apk tidak ditemukan setelah build."
-            find "$PROJECT_ROOT/build" -maxdepth 5 2>/dev/null || true
+            echo "::error::APK tidak ditemukan."
             exit 1
           fi
 
           echo "APK_PATH=$APK_PATH" >> "$GITHUB_ENV"
-          echo "Found APK at: $APK_PATH"
+
+          echo "Found APK: $APK_PATH"
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
