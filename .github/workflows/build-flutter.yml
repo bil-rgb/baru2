@@ -70,139 +70,133 @@ jobs:
 
           PROJECT_ROOT=$(dirname "$PUBSPEC")
           echo "PROJECT_ROOT=$PROJECT_ROOT" >> "$GITHUB_ENV"
-
           echo "Project: $PROJECT_ROOT"
-
-      - name: Patch Gradle & Android Config
-        run: |
-          set -e
-
-          GRADLE_PROPS="$PROJECT_ROOT/android/gradle/wrapper/gradle-wrapper.properties"
-          SETTINGS_GRADLE="$PROJECT_ROOT/android/settings.gradle.kts"
-          GRADLE_PROPERTIES="$PROJECT_ROOT/android/gradle.properties"
-          APP_GRADLE="$PROJECT_ROOT/android/app/build.gradle.kts"
-
-          # 1. Gradle wrapper -> 9.5.0 (minimum yang didukung Flutter terbaru)
-          if [ -f "$GRADLE_PROPS" ]; then
-            sed -i 's|^distributionUrl=.*|distributionUrl=https\\://services.gradle.org/distributions/gradle-9.5.0-bin.zip|' "$GRADLE_PROPS"
-            echo "[PATCH] Gradle wrapper -> 9.5.0"
-            grep distributionUrl "$GRADLE_PROPS"
-          fi
-
-          # 2. AGP di settings.gradle.kts -> 9.1.1 (minimum Flutter terbaru)
-          if [ -f "$SETTINGS_GRADLE" ]; then
-            sed -i 's/id("com.android.application") version "[^"]*"/id("com.android.application") version "9.1.1"/' "$SETTINGS_GRADLE"
-            echo "[PATCH] AGP -> 9.1.1"
-            grep 'com.android.application' "$SETTINGS_GRADLE" || true
-          fi
-
-          # 3. Kotlin -> 2.1.0 di settings.gradle.kts
-          if [ -f "$SETTINGS_GRADLE" ]; then
-            sed -i 's/id("org.jetbrains.kotlin.android") version "[^"]*"/id("org.jetbrains.kotlin.android") version "2.1.0"/' "$SETTINGS_GRADLE"
-            echo "[PATCH] Kotlin -> 2.1.0"
-            grep 'kotlin.android' "$SETTINGS_GRADLE" || true
-          fi
-
-          # 4. gradle.properties -> suppress compileSdk warning sampai 37
-          #    + hapus opsi deprecated yang sudah dihapus di AGP 9.0+
-          if [ -f "$GRADLE_PROPERTIES" ]; then
-            if grep -q 'suppressUnsupportedCompileSdk' "$GRADLE_PROPERTIES"; then
-              sed -i 's/android.suppressUnsupportedCompileSdk=.*/android.suppressUnsupportedCompileSdk=37/' "$GRADLE_PROPERTIES"
-            else
-              echo "android.suppressUnsupportedCompileSdk=37" >> "$GRADLE_PROPERTIES"
-            fi
-            # Hapus baris yang deprecated/removed di AGP 9.0+
-            sed -i '/android.defaults.buildfeatures.buildconfig/d' "$GRADLE_PROPERTIES"
-            sed -i '/android.enableJetifier/d' "$GRADLE_PROPERTIES"
-            echo "[PATCH] suppressUnsupportedCompileSdk -> 37, hapus deprecated flags"
-          fi
-
-          # 5. app/build.gradle.kts -> compileSdk & targetSdk ke 35
-          if [ -f "$APP_GRADLE" ]; then
-            sed -i 's/compileSdk = [0-9]*/compileSdk = 35/' "$APP_GRADLE"
-            sed -i 's/targetSdk = [0-9]*/targetSdk = 35/' "$APP_GRADLE"
-            echo "[PATCH] compileSdk & targetSdk -> 35"
-          fi
-
-          echo "=== Patch selesai ==="
 
       - name: Install Android NDK
         run: |
           set -e
-
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            --licenses || true
-
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            --install "ndk;28.2.13676358"
-
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358"
           echo "NDK 28.2.13676358 installed."
 
-      - name: Configure Android NDK
+      - name: Patch + Build APK (single step, patch tidak bisa ditimpa)
         run: |
           set -e
-
-          APP_GRADLE="$PROJECT_ROOT/android/app/build.gradle.kts"
-
-          if [ ! -f "$APP_GRADLE" ]; then
-            echo "::error::app/build.gradle.kts tidak ditemukan."
-            exit 1
-          fi
-
-          if grep -q 'ndkVersion' "$APP_GRADLE"; then
-            sed -i 's/ndkVersion = .*/ndkVersion = "28.2.13676358"/' "$APP_GRADLE"
-          else
-            sed -i '/android {/a\    ndkVersion = "28.2.13676358"' "$APP_GRADLE"
-          fi
-
-          grep ndkVersion "$APP_GRADLE"
-
-      - name: Verify Build Environment
-        run: |
-          set -e
-
-          java -version
-          flutter --version
-
-          echo "Gradle:"
-          grep distributionUrl "$PROJECT_ROOT/android/gradle/wrapper/gradle-wrapper.properties"
-
-          echo "AGP & Kotlin:"
-          grep -E 'com.android.application|kotlin.android' "$PROJECT_ROOT/android/settings.gradle.kts" || true
-
-          echo "compileSdk / targetSdk / ndkVersion:"
-          grep -E 'compileSdk|targetSdk|ndkVersion' "$PROJECT_ROOT/android/app/build.gradle.kts"
-
-          echo "suppressUnsupportedCompileSdk:"
-          grep suppressUnsupportedCompileSdk "$PROJECT_ROOT/android/gradle.properties" || echo "(tidak ada, sudah default)"
-
-      - name: Build APK
-        run: |
-          set -e
-
           cd "$PROJECT_ROOT"
 
+          # === STEP 1: flutter pub get (ini yang override build.gradle.kts & settings.gradle.kts) ===
           flutter pub get
 
+          # === STEP 2: build_runner kalau perlu ===
           if grep -q "build_runner" pubspec.yaml; then
             dart run build_runner build --delete-conflicting-outputs
           fi
 
-          flutter build apk --release
+          # === STEP 3: PATCH semua file android — langsung sebelum build, tidak ada step lain ===
+
+          GRADLE_PROPS="android/gradle/wrapper/gradle-wrapper.properties"
+          SETTINGS_GRADLE="android/settings.gradle.kts"
+          GRADLE_PROPERTIES="android/gradle.properties"
+          APP_GRADLE="android/app/build.gradle.kts"
+
+          # Gradle wrapper -> 9.5.0
+          sed -i 's|^distributionUrl=.*|distributionUrl=https\\://services.gradle.org/distributions/gradle-9.5.0-bin.zip|' "$GRADLE_PROPS"
+          echo "[PATCH] Gradle -> 9.5.0: $(grep distributionUrl $GRADLE_PROPS)"
+
+          # AGP -> 9.3.1, Kotlin -> 2.4.20
+          sed -i 's/id("com.android.application") version "[^"]*"/id("com.android.application") version "9.3.1"/' "$SETTINGS_GRADLE"
+          sed -i 's/id("org.jetbrains.kotlin.android") version "[^"]*"/id("org.jetbrains.kotlin.android") version "2.4.20"/' "$SETTINGS_GRADLE"
+          echo "[PATCH] settings.gradle.kts:"
+          grep -E 'com.android.application|kotlin.android' "$SETTINGS_GRADLE" || true
+
+          # gradle.properties: hapus deprecated, tambah suppress
+          sed -i '/android.defaults.buildfeatures.buildconfig/d' "$GRADLE_PROPERTIES"
+          sed -i '/android.enableJetifier/d' "$GRADLE_PROPERTIES"
+          if grep -q 'suppressUnsupportedCompileSdk' "$GRADLE_PROPERTIES"; then
+            sed -i 's/android.suppressUnsupportedCompileSdk=.*/android.suppressUnsupportedCompileSdk=37/' "$GRADLE_PROPERTIES"
+          else
+            echo "android.suppressUnsupportedCompileSdk=37" >> "$GRADLE_PROPERTIES"
+          fi
+          echo "[PATCH] gradle.properties done"
+
+          # Ambil nilai penting sebelum di-overwrite
+          NAMESPACE=$(grep -oP 'namespace\s*=\s*"\K[^"]+' "$APP_GRADLE" 2>/dev/null || echo "com.example.app")
+          APP_ID=$(grep -oP 'applicationId\s*=\s*"\K[^"]+' "$APP_GRADLE" 2>/dev/null || echo "$NAMESPACE")
+          MIN_SDK=$(grep -oP 'minSdk\s*=\s*\K[0-9]+' "$APP_GRADLE" 2>/dev/null || echo "23")
+          echo "[INFO] namespace=$NAMESPACE appId=$APP_ID minSdk=$MIN_SDK"
+
+          # Rewrite TOTAL app/build.gradle.kts dengan sintaks AGP 9.x
+          cat > "$APP_GRADLE" << 'GRADLE_EOF'
+plugins {
+    id("com.android.application")
+    id("kotlin-android")
+    id("dev.flutter.flutter-gradle-plugin")
+}
+
+android {
+    namespace = "NAMESPACE_PLACEHOLDER"
+    compileSdk = 35
+    ndkVersion = "28.2.13676358"
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_11
+        targetCompatibility = JavaVersion.VERSION_11
+        isCoreLibraryDesugaringEnabled = true
+    }
+
+    kotlin {
+        compilerOptions {
+            jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11
+        }
+    }
+
+    defaultConfig {
+        applicationId = "APP_ID_PLACEHOLDER"
+        minSdk = MIN_SDK_PLACEHOLDER
+        targetSdk = 35
+        versionCode = flutter.versionCode
+        versionName = flutter.versionName
+        multiDexEnabled = true
+    }
+
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+}
+
+flutter {
+    source = "../.."
+}
+
+dependencies {
+    implementation("androidx.multidex:multidex:2.0.1")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+}
+GRADLE_EOF
+
+          # Ganti placeholder dengan nilai asli
+          sed -i "s|NAMESPACE_PLACEHOLDER|$NAMESPACE|g" "$APP_GRADLE"
+          sed -i "s|APP_ID_PLACEHOLDER|$APP_ID|g" "$APP_GRADLE"
+          sed -i "s|MIN_SDK_PLACEHOLDER|$MIN_SDK|g" "$APP_GRADLE"
+
+          echo "[PATCH] app/build.gradle.kts rewritten:"
+          cat "$APP_GRADLE"
+
+          # === STEP 4: BUILD — langsung setelah patch, tidak ada yang bisa override ===
+          flutter build apk --release \
+            --android-skip-build-dependency-validation
 
       - name: Locate APK
         run: |
           set -e
-
           APK_PATH=$(find "$PROJECT_ROOT" -type f -name "app-release.apk" | head -n 1)
-
           if [ -z "$APK_PATH" ]; then
             echo "::error::APK tidak ditemukan."
             exit 1
           fi
-
           echo "APK_PATH=$APK_PATH" >> "$GITHUB_ENV"
-
           echo "Found APK: $APK_PATH"
 
       - name: Upload Artifact
