@@ -115,7 +115,7 @@ jobs:
             cat > "$APP_GRADLE" << 'GRADLE_EOF'
 plugins {
     id("com.android.application")
-    id("kotlin-android")
+    id("org.jetbrains.kotlin.android")
     id("dev.flutter.flutter-gradle-plugin")
 }
 
