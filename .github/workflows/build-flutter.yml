@@ -15,27 +15,22 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      # Pengaturan retry Gradle untuk menangani error 429/5xx
       GRADLE_OPTS: >-
         -Dorg.gradle.internal.repository.max.tentatives=6
         -Dorg.gradle.internal.repository.initial.backoff=5000
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
-
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: 'zulu'
           java-version: '17'
-
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
           cache: true
-
-      # --- CACHE GRADLE (Mencegah download berulang & kena limit) ---
       - name: Cache Gradle Dependencies
         uses: actions/cache@v4
         with:
@@ -45,7 +40,6 @@ jobs:
           key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
           restore-keys: |
             ${{ runner.os }}-gradle-
-
       - name: Prepare Project
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -78,7 +72,6 @@ jobs:
           echo "PROJECT_ROOT=$PROJECT_ROOT" >> "$GITHUB_ENV"
           echo "Detected Flutter project root: $PROJECT_ROOT"
       
-      # (Opsional) Paksa upgrade Gradle Wrapper jika diperlukan
       - name: Force Upgrade Gradle Wrapper
         run: |
           set -e
@@ -88,6 +81,20 @@ jobs:
             sed -i 's|distributionUrl=.*|distributionUrl=https\\://services.gradle.org/distributions/gradle-9.5.0-bin.zip|' "$GRADLE_WRAPPER_FILE"
           else
             echo "::warning::File gradle-wrapper.properties tidak ditemukan."
+          fi
+
+      # --- STEP BARU: Paksa Upgrade AGP & Kotlin ---
+      - name: Force Upgrade AGP & Kotlin
+        run: |
+          set -e
+          SETTINGS_GRADLE="$PROJECT_ROOT/android/settings.gradle.kts"
+          if [ -f "$SETTINGS_GRADLE" ]; then
+            echo "Memaksa AGP ke 9.3.1 dan Kotlin ke 2.4.20 di $SETTINGS_GRADLE"
+            # Ganti versi AGP (pola umum di settings.gradle.kts)
+            sed -i -E 's/(id\("com\.android\.application"\) version ")[^"]*(")/\19.3.1\2/g' "$SETTINGS_GRADLE"
+            sed -i -E 's/(id\("org\.jetbrains\.kotlin\.android"\) version ")[^"]*(")/\12.4.20\2/g' "$SETTINGS_GRADLE"
+          else
+            echo "::warning::settings.gradle.kts tidak ditemukan. Melewati upgrade AGP/Kotlin."
           fi
 
       - name: Build APK
