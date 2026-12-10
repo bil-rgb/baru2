@@ -72,71 +72,47 @@ jobs:
           echo "PROJECT_ROOT=$PROJECT_ROOT" >> "$GITHUB_ENV"
           echo "Detected Flutter project root: $PROJECT_ROOT"
 
-      - name: Force Upgrade Gradle Wrapper
+      - name: Show pubspec.yaml (debug)
+        run: |
+          cat "$PROJECT_ROOT/pubspec.yaml"
+
+      - name: Force Stable Gradle Wrapper
         run: |
           set -e
           GRADLE_WRAPPER_FILE="$PROJECT_ROOT/android/gradle/wrapper/gradle-wrapper.properties"
           if [ -f "$GRADLE_WRAPPER_FILE" ]; then
-            echo "Memaksa Gradle ke versi 9.5.0 di $GRADLE_WRAPPER_FILE"
-            sed -i 's|distributionUrl=.*|distributionUrl=https\\://services.gradle.org/distributions/gradle-9.5.0-bin.zip|' "$GRADLE_WRAPPER_FILE"
+            echo "Memaksa Gradle ke versi 8.9 (stabil) di $GRADLE_WRAPPER_FILE"
+            sed -i 's|distributionUrl=.*|distributionUrl=https\\://services.gradle.org/distributions/gradle-8.9-bin.zip|' "$GRADLE_WRAPPER_FILE"
           else
             echo "::warning::File gradle-wrapper.properties tidak ditemukan."
           fi
 
-      - name: Force Upgrade AGP & Kotlin
+      - name: Force Stable AGP & Kotlin
         run: |
           set -e
           SETTINGS_GRADLE="$PROJECT_ROOT/android/settings.gradle.kts"
+          SETTINGS_GRADLE_GROOVY="$PROJECT_ROOT/android/settings.gradle"
           if [ -f "$SETTINGS_GRADLE" ]; then
-            echo "Memaksa AGP ke 9.3.1 dan Kotlin ke 2.4.20 di $SETTINGS_GRADLE"
-            sed -i -E 's/(id\("com\.android\.application"\) version ")[^"]*(")/\19.3.1\2/g' "$SETTINGS_GRADLE"
-            sed -i -E 's/(id\("org\.jetbrains\.kotlin\.android"\) version ")[^"]*(")/\12.4.20\2/g' "$SETTINGS_GRADLE"
+            echo "Memaksa AGP ke 8.6.0 dan Kotlin ke 1.9.24 di $SETTINGS_GRADLE"
+            sed -i -E 's/(id\("com\.android\.application"\) version ")[^"]*(")/\18.6.0\2/g' "$SETTINGS_GRADLE"
+            sed -i -E 's/(id\("org\.jetbrains\.kotlin\.android"\) version ")[^"]*(")/\11.9.24\2/g' "$SETTINGS_GRADLE"
+          elif [ -f "$SETTINGS_GRADLE_GROOVY" ]; then
+            echo "Memaksa AGP ke 8.6.0 dan Kotlin ke 1.9.24 di $SETTINGS_GRADLE_GROOVY"
+            sed -i -E "s/(id 'com\.android\.application' version ')[^']*(')/\\18.6.0\\2/g" "$SETTINGS_GRADLE_GROOVY"
+            sed -i -E "s/(id 'org\.jetbrains\.kotlin\.android' version ')[^']*(')/\\11.9.24\\2/g" "$SETTINGS_GRADLE_GROOVY"
           else
-            echo "::warning::settings.gradle.kts tidak ditemukan. Melewati upgrade AGP/Kotlin."
+            echo "::warning::settings.gradle(.kts) tidak ditemukan. Melewati upgrade AGP/Kotlin."
           fi
 
-      - name: Force Legacy DSL & Kotlin
+      - name: Ensure Safe Gradle Properties
         run: |
           set -e
           GRADLE_PROPS="$PROJECT_ROOT/android/gradle.properties"
-          if [ -f "$GRADLE_PROPS" ]; then
-            echo "Menambahkan flag kompatibilitas AGP 9 ke $GRADLE_PROPS"
-            echo "android.newDsl=false" >> "$GRADLE_PROPS"
-            echo "android.builtInKotlin=false" >> "$GRADLE_PROPS"
-            echo "android.r8.proguardAndroidTxt.disallowed=false" >> "$GRADLE_PROPS"
-          else
-            echo "::warning::gradle.properties tidak ditemukan. Membuat baru."
-            echo "android.newDsl=false" > "$GRADLE_PROPS"
-            echo "android.builtInKotlin=false" >> "$GRADLE_PROPS"
-            echo "android.r8.proguardAndroidTxt.disallowed=false" >> "$GRADLE_PROPS"
-          fi
-
-      - name: Fix kotlinOptions DSL
-        env:
-          BUILD_GRADLE: ${{ env.PROJECT_ROOT }}/android/app/build.gradle.kts
-        run: |
-          set -e
-          if [ ! -f "$BUILD_GRADLE" ]; then
-            echo "::warning::$BUILD_GRADLE tidak ditemukan. Melewati perbaikan kotlinOptions."
-            exit 0
-          fi
-          echo "Memperbaiki blok kotlinOptions di $BUILD_GRADLE"
-          python3 << 'PY'
-          import re, os
-
-          path = os.environ["BUILD_GRADLE"]
-          with open(path, "r") as f:
-              content = f.read()
-
-          content = re.sub(r'\s*kotlinOptions\s*\{[^}]*\}', '', content)
-
-          if 'compilerOptions' not in content:
-              content += "\n\nkotlin {\n    compilerOptions {\n        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17\n    }\n}\n"
-
-          with open(path, "w") as f:
-              f.write(content)
-          print("Perbaikan kotlinOptions selesai.")
-          PY
+          touch "$GRADLE_PROPS"
+          grep -q "org.gradle.jvmargs" "$GRADLE_PROPS" || echo "org.gradle.jvmargs=-Xmx4G" >> "$GRADLE_PROPS"
+          grep -q "android.useAndroidX" "$GRADLE_PROPS" || echo "android.useAndroidX=true" >> "$GRADLE_PROPS"
+          grep -q "android.enableJetifier" "$GRADLE_PROPS" || echo "android.enableJetifier=true" >> "$GRADLE_PROPS"
+          cat "$GRADLE_PROPS"
 
       - name: Get Dependencies
         run: |
@@ -158,63 +134,13 @@ jobs:
             done
           fi
 
-      - name: Patch missing namespace in plugin build.gradle files
-        run: |
-          set -e
-          echo "Mencari build.gradle plugin yang belum punya namespace..."
-          python3 << 'PY'
-          import re, glob, os
-
-          pub_cache = os.path.expanduser("~/.pub-cache")
-          targets = glob.glob(f"{pub_cache}/**/android/build.gradle", recursive=True)
-          targets += glob.glob(f"{pub_cache}/**/android/build.gradle.kts", recursive=True)
-
-          for path in targets:
-              with open(path, "r", errors="ignore") as f:
-                  content = f.read()
-
-              if "namespace" in content:
-                  continue
-
-              manifest_candidates = glob.glob(os.path.join(os.path.dirname(path), "src/main/AndroidManifest.xml"))
-              pkg = None
-              for m in manifest_candidates:
-                  with open(m, "r", errors="ignore") as mf:
-                      mc = mf.read()
-                  match = re.search(r'package="([^"]+)"', mc)
-                  if match:
-                      pkg = match.group(1)
-                      break
-
-              if not pkg:
-                  continue
-
-              if path.endswith(".kts"):
-                  patched = re.sub(
-                      r'(android\s*\{)',
-                      f'\\1\n    namespace = "{pkg}"',
-                      content, count=1
-                  )
-              else:
-                  patched = re.sub(
-                      r'(android\s*\{)',
-                      f'\\1\n    namespace "{pkg}"',
-                      content, count=1
-                  )
-
-              if patched != content:
-                  with open(path, "w") as f:
-                      f.write(patched)
-                  print(f"Patched namespace={pkg} -> {path}")
-          PY
-
       - name: Build APK
         run: |
           set -e
           cd "$PROJECT_ROOT"
           flutter clean
           flutter pub get
-          flutter build apk --release --android-skip-build-dependency-validation
+          flutter build apk --release
 
       - name: Locate APK
         run: |
