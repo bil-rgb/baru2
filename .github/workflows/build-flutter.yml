@@ -83,18 +83,31 @@ jobs:
             echo "::warning::File gradle-wrapper.properties tidak ditemukan."
           fi
 
-      # --- STEP BARU: Paksa Upgrade AGP & Kotlin ---
       - name: Force Upgrade AGP & Kotlin
         run: |
           set -e
           SETTINGS_GRADLE="$PROJECT_ROOT/android/settings.gradle.kts"
           if [ -f "$SETTINGS_GRADLE" ]; then
             echo "Memaksa AGP ke 9.3.1 dan Kotlin ke 2.4.20 di $SETTINGS_GRADLE"
-            # Ganti versi AGP (pola umum di settings.gradle.kts)
             sed -i -E 's/(id\("com\.android\.application"\) version ")[^"]*(")/\19.3.1\2/g' "$SETTINGS_GRADLE"
             sed -i -E 's/(id\("org\.jetbrains\.kotlin\.android"\) version ")[^"]*(")/\12.4.20\2/g' "$SETTINGS_GRADLE"
           else
             echo "::warning::settings.gradle.kts tidak ditemukan. Melewati upgrade AGP/Kotlin."
+          fi
+
+      # --- STEP BARU: Paksa Penggunaan DSL Lama & KGP ---
+      - name: Force Legacy DSL & Kotlin
+        run: |
+          set -e
+          GRADLE_PROPS="$PROJECT_ROOT/android/gradle.properties"
+          if [ -f "$GRADLE_PROPS" ]; then
+            echo "Menambahkan android.newDsl=false dan android.builtInKotlin=false ke $GRADLE_PROPS"
+            echo "android.newDsl=false" >> "$GRADLE_PROPS"
+            echo "android.builtInKotlin=false" >> "$GRADLE_PROPS"
+          else
+            echo "::warning::gradle.properties tidak ditemukan. Membuat baru."
+            echo "android.newDsl=false" > "$GRADLE_PROPS"
+            echo "android.builtInKotlin=false" >> "$GRADLE_PROPS"
           fi
 
       - name: Build APK
