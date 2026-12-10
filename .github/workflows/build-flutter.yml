@@ -71,7 +71,7 @@ jobs:
           PROJECT_ROOT=$(dirname "$PUBSPEC")
           echo "PROJECT_ROOT=$PROJECT_ROOT" >> "$GITHUB_ENV"
           echo "Detected Flutter project root: $PROJECT_ROOT"
-      
+
       - name: Force Upgrade Gradle Wrapper
         run: |
           set -e
@@ -95,7 +95,6 @@ jobs:
             echo "::warning::settings.gradle.kts tidak ditemukan. Melewati upgrade AGP/Kotlin."
           fi
 
-      # --- STEP BARU: Paksa Penggunaan DSL Lama & KGP ---
       - name: Force Legacy DSL & Kotlin
         run: |
           set -e
@@ -110,6 +109,37 @@ jobs:
             echo "android.builtInKotlin=false" >> "$GRADLE_PROPS"
           fi
 
+      # --- STEP BARU: Perbaiki kotlinOptions secara otomatis ---
+      - name: Fix kotlinOptions DSL
+        env:
+          BUILD_GRADLE: ${{ env.PROJECT_ROOT }}/android/app/build.gradle.kts
+        run: |
+          set -e
+          if [ ! -f "$BUILD_GRADLE" ]; then
+            echo "::warning::$BUILD_GRADLE tidak ditemukan. Melewati perbaikan kotlinOptions."
+            exit 0
+          fi
+          echo "Memperbaiki blok kotlinOptions di $BUILD_GRADLE"
+          python3 << 'PY'
+          import re, os
+          
+          path = os.environ["BUILD_GRADLE"]
+          with open(path, "r") as f:
+              content = f.read()
+          
+          # 1. Hapus blok kotlinOptions yang lama
+          content = re.sub(r'\s*kotlinOptions\s*\{[^}]*\}', '', content)
+          
+          # 2. Tambahkan blok kotlin { compilerOptions { ... } } di akhir file
+          #    (hanya jika belum ada)
+          if 'compilerOptions' not in content:
+              content += "\n\nkotlin {\n    compilerOptions {\n        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17\n    }\n}\n"
+          
+          with open(path, "w") as f:
+              f.write(content)
+          print("Perbaikan kotlinOptions selesai.")
+          PY
+
       - name: Build APK
         run: |
           set -e
@@ -117,7 +147,7 @@ jobs:
           flutter clean
           flutter pub get
           flutter build apk --release --android-skip-build-dependency-validation
-      
+
       - name: Locate APK
         run: |
           set -e
