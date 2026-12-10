@@ -158,6 +158,56 @@ jobs:
             done
           fi
 
+      - name: Patch missing namespace in plugin build.gradle files
+        run: |
+          set -e
+          echo "Mencari build.gradle plugin yang belum punya namespace..."
+          python3 << 'PY'
+          import re, glob, os
+
+          pub_cache = os.path.expanduser("~/.pub-cache")
+          targets = glob.glob(f"{pub_cache}/**/android/build.gradle", recursive=True)
+          targets += glob.glob(f"{pub_cache}/**/android/build.gradle.kts", recursive=True)
+
+          for path in targets:
+              with open(path, "r", errors="ignore") as f:
+                  content = f.read()
+
+              if "namespace" in content:
+                  continue
+
+              manifest_candidates = glob.glob(os.path.join(os.path.dirname(path), "src/main/AndroidManifest.xml"))
+              pkg = None
+              for m in manifest_candidates:
+                  with open(m, "r", errors="ignore") as mf:
+                      mc = mf.read()
+                  match = re.search(r'package="([^"]+)"', mc)
+                  if match:
+                      pkg = match.group(1)
+                      break
+
+              if not pkg:
+                  continue
+
+              if path.endswith(".kts"):
+                  patched = re.sub(
+                      r'(android\s*\{)',
+                      f'\\1\n    namespace = "{pkg}"',
+                      content, count=1
+                  )
+              else:
+                  patched = re.sub(
+                      r'(android\s*\{)',
+                      f'\\1\n    namespace "{pkg}"',
+                      content, count=1
+                  )
+
+              if patched != content:
+                  with open(path, "w") as f:
+                      f.write(patched)
+                  print(f"Patched namespace={pkg} -> {path}")
+          PY
+
       - name: Build APK
         run: |
           set -e
