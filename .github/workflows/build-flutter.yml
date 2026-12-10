@@ -72,6 +72,12 @@ jobs:
           echo "PROJECT_ROOT=$PROJECT_ROOT" >> "$GITHUB_ENV"
           echo "Detected Flutter project root: $PROJECT_ROOT"
 
+      - name: Show Firebase versions (debug)
+        run: |
+          echo "===== ISI LENGKAP pubspec.yaml ====="
+          cat "$PROJECT_ROOT/pubspec.yaml"
+          echo "===== END pubspec.yaml ====="
+
       - name: Force Upgrade Gradle Wrapper
         run: |
           set -e
@@ -143,6 +149,19 @@ jobs:
           set -e
           cd "$PROJECT_ROOT"
           flutter pub get
+
+      - name: Show resolved Firebase package versions (debug)
+        run: |
+          cd "$PROJECT_ROOT"
+          echo "===== VERSI FIREBASE YANG BENERAN TER-RESOLVE ====="
+          cat .dart_tool/package_config.json | python3 -c "
+          import json, sys
+          data = json.load(sys.stdin)
+          for p in data.get('packages', []):
+              name = p.get('name', '')
+              if 'firebase' in name.lower() or name.lower() == 'cloud_firestore':
+                  print(name, '->', p.get('rootUri', ''))
+          "
 
       - name: Patch legacy jcenter() repository in all dependencies
         run: |
@@ -220,6 +239,13 @@ jobs:
 
           print(f"Total file dipatch: {patched_count}")
           PY
+
+      - name: List firebase_database and firebase_storage plugin source (debug)
+        run: |
+          echo "===== firebase_database android source files ====="
+          find ~/.pub-cache -ipath "*firebase_database*/android*" -name "*.java" -o -ipath "*firebase_database*/android*" -name "*.kt" 2>/dev/null
+          echo "===== firebase_storage android source files ====="
+          find ~/.pub-cache -ipath "*firebase_storage*/android*" -name "*.java" -o -ipath "*firebase_storage*/android*" -name "*.kt" 2>/dev/null
 
       - name: Build APK
         run: |
