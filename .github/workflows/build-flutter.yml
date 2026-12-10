@@ -14,19 +14,38 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # Pengaturan retry Gradle untuk menangani error 429/5xx
+      GRADLE_OPTS: >-
+        -Dorg.gradle.internal.repository.max.tentatives=6
+        -Dorg.gradle.internal.repository.initial.backoff=5000
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: 'zulu'
           java-version: '17'
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
           cache: true
+
+      # --- CACHE GRADLE (Mencegah download berulang & kena limit) ---
+      - name: Cache Gradle Dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
       - name: Prepare Project
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -59,16 +78,16 @@ jobs:
           echo "PROJECT_ROOT=$PROJECT_ROOT" >> "$GITHUB_ENV"
           echo "Detected Flutter project root: $PROJECT_ROOT"
       
-      # --- STEP BARU: Paksa upgrade Gradle Wrapper ---
+      # (Opsional) Paksa upgrade Gradle Wrapper jika diperlukan
       - name: Force Upgrade Gradle Wrapper
         run: |
           set -e
           GRADLE_WRAPPER_FILE="$PROJECT_ROOT/android/gradle/wrapper/gradle-wrapper.properties"
           if [ -f "$GRADLE_WRAPPER_FILE" ]; then
-            echo "Memaksa Gradle ke versi 9.5.0 (default Flutter 3.50) di $GRADLE_WRAPPER_FILE"
+            echo "Memaksa Gradle ke versi 9.5.0 di $GRADLE_WRAPPER_FILE"
             sed -i 's|distributionUrl=.*|distributionUrl=https\\://services.gradle.org/distributions/gradle-9.5.0-bin.zip|' "$GRADLE_WRAPPER_FILE"
           else
-            echo "::warning::File gradle-wrapper.properties tidak ditemukan. Melewati upgrade Gradle."
+            echo "::warning::File gradle-wrapper.properties tidak ditemukan."
           fi
 
       - name: Build APK
@@ -77,7 +96,6 @@ jobs:
           cd "$PROJECT_ROOT"
           flutter clean
           flutter pub get
-          # Flag bypass mungkin masih diperlukan jika AGP/Kotlin di project user juga jadul
           flutter build apk --release --android-skip-build-dependency-validation
       
       - name: Locate APK
