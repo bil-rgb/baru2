@@ -76,7 +76,7 @@ jobs:
         run: |
           set -e
           PUBSPEC_FILE="$PROJECT_ROOT/pubspec.yaml"
-          echo "Memperbaiki versi Firebase yang tidak sinkron di $PUBSPEC_FILE"
+          echo "Melonggarkan versi Firebase di $PUBSPEC_FILE supaya pub bisa cari kombinasi yang saling cocok"
           python3 << 'PY'
           import re, os
 
@@ -84,26 +84,26 @@ jobs:
           with open(path, "r") as f:
               content = f.read()
 
-          # Kombinasi versi yang resmi saling cocok (satu "BoM" FlutterFire, Feb 2026)
-          replacements = {
-              r'firebase_core\s*:\s*\^?[\d.+]+': 'firebase_core: ^4.9.0',
-              r'firebase_database\s*:\s*\^?[\d.+]+': 'firebase_database: ^12.4.1',
-              r'firebase_storage\s*:\s*\^?[\d.+]+': 'firebase_storage: ^13.2.0',
-              r'firebase_messaging\s*:\s*\^?[\d.+]+': 'firebase_messaging: ^16.2.2',
-              r'cloud_firestore\s*:\s*\^?[\d.+]+': 'cloud_firestore: ^13.2.0',
-          }
+          packages_to_unpin = [
+              "firebase_core",
+              "firebase_database",
+              "firebase_storage",
+              "firebase_messaging",
+              "cloud_firestore",
+          ]
 
           changed = []
-          for pattern, new_line in replacements.items():
-              new_content, count = re.subn(pattern, new_line, content)
+          for pkg in packages_to_unpin:
+              pattern = rf'^(\s*){re.escape(pkg)}\s*:\s*.*$'
+              new_content, count = re.subn(pattern, rf'\1{pkg}: any', content, flags=re.MULTILINE)
               if count > 0:
                   content = new_content
-                  changed.append(new_line)
+                  changed.append(pkg)
 
           with open(path, "w") as f:
               f.write(content)
 
-          print("Baris yang dipatch:")
+          print("Paket yang dilonggarkan (jadi 'any'):")
           for c in changed:
               print(" -", c)
           PY
